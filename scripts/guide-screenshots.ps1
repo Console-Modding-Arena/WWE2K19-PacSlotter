@@ -83,7 +83,7 @@ Shot '01-folder' $ex
 
 # 2. "Drop" the pac on the exe (Explorer starts it with the pac path as its argument, same as this)
 $p = Start-PacSlotter
-$con = Wait-Window { [W]::FindWindow($null, $Title) }
+$con = Wait-Window { [W]::FindWindow([NullString]::Value, $Title) }
 Focus $con 900 420
 Shot '02-slot-prompt' $con
 
@@ -104,7 +104,7 @@ Shot '07-output' $ex
 
 # 4. Running it again for the same slot asks before overwriting
 $p = Start-PacSlotter
-$con = Wait-Window { [W]::FindWindow($null, $Title) }
+$con = Wait-Window { [W]::FindWindow([NullString]::Value, $Title) }
 Focus $con 900 420
 Type-Keys $con '500{ENTER}1{ENTER}R{ENTER}'; Shot '08-overwrite-prompt' $con
 Type-Keys $con 'N{ENTER}{ENTER}'
