@@ -15,6 +15,7 @@ public static class W {
     [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
     [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int cmd);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr FindWindow(string cls, string title);
+    [DllImport("dwmapi.dll")] public static extern int DwmGetWindowAttribute(IntPtr h, int attr, out RECT r, int size);
 }
 '@
 
@@ -27,13 +28,19 @@ $Title = 'WWE 2K19 Pac Slotter'
 
 function Wait-Window([scriptblock] $find) {
     for ($i = 0; $i -lt 60; $i++) { $h = & $find; if ($h -and $h -ne [IntPtr]::Zero) { return $h }; Start-Sleep -Milliseconds 500 }
+    $s = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds   # full-screen debug shot; only uploaded as an artifact, never committed (run fails)
+    $bmp = New-Object System.Drawing.Bitmap $s.Width, $s.Height
+    [System.Drawing.Graphics]::FromImage($bmp).CopyFromScreen(0, 0, 0, 0, $bmp.Size)
+    $bmp.Save((Join-Path $OutDir 'debug-fullscreen.png'), [System.Drawing.Imaging.ImageFormat]::Png)
     throw 'Window did not appear'
 }
 
 function Focus([IntPtr] $h, [int] $w, [int] $ht) {
     [W]::ShowWindow($h, 9) | Out-Null   # SW_RESTORE
     [W]::MoveWindow($h, 40, 40, $w, $ht, $true) | Out-Null
-    [System.Windows.Forms.SendKeys]::SendWait('%')   # an Alt tap lets SetForegroundWindow take focus from another process
+    [System.Windows.Forms.Cursor]::Position = New-Object System.Drawing.Point 2000, 2000   # keep the mouse (and tooltips) out of shots
+    [W]::ShowWindow($h, 6) | Out-Null   # minimize + restore is the reliable way to bring another process's window to the front
+    [W]::ShowWindow($h, 9) | Out-Null
     [W]::SetForegroundWindow($h) | Out-Null
     Start-Sleep -Milliseconds 800
 }
@@ -41,7 +48,7 @@ function Focus([IntPtr] $h, [int] $w, [int] $ht) {
 function Shot([string] $name, [IntPtr] $h) {
     Start-Sleep -Milliseconds 800
     $r = New-Object W+RECT
-    [W]::GetWindowRect($h, [ref] $r) | Out-Null
+    if ([W]::DwmGetWindowAttribute($h, 9, [ref] $r, 16) -ne 0) { [W]::GetWindowRect($h, [ref] $r) | Out-Null }   # 9 = visible frame, no shadow border
     $bmp = New-Object System.Drawing.Bitmap ($r.R - $r.L), ($r.B - $r.T)
     $g = [System.Drawing.Graphics]::FromImage($bmp)
     $g.CopyFromScreen($r.L, $r.T, 0, 0, $bmp.Size)
@@ -53,6 +60,11 @@ function Shot([string] $name, [IntPtr] $h) {
 function Type-Keys([IntPtr] $h, [string] $keys) {
     [W]::SetForegroundWindow($h) | Out-Null
     [System.Windows.Forms.SendKeys]::SendWait($keys)
+}
+
+# conhost.exe forces the classic console window (the runner image defaults to Windows Terminal)
+function Start-PacSlotter {
+    Start-Process conhost.exe -ArgumentList "`"$(Join-Path $Tool 'PacSlotter.exe')`" `"$(Join-Path $Tool 'ch79202_demo.pac')`"" -WorkingDirectory $Tool -PassThru
 }
 
 function Explorer-Window {
@@ -70,7 +82,7 @@ Focus $ex 820 420
 Shot '01-folder' $ex
 
 # 2. "Drop" the pac on the exe (Explorer starts it with the pac path as its argument, same as this)
-$p = Start-Process (Join-Path $Tool 'PacSlotter.exe') -ArgumentList "`"$(Join-Path $Tool 'ch79202_demo.pac')`"" -WorkingDirectory $Tool -PassThru
+$p = Start-PacSlotter
 $con = Wait-Window { [W]::FindWindow($null, $Title) }
 Focus $con 900 420
 Shot '02-slot-prompt' $con
@@ -91,7 +103,7 @@ Focus $ex 820 420
 Shot '07-output' $ex
 
 # 4. Running it again for the same slot asks before overwriting
-$p = Start-Process (Join-Path $Tool 'PacSlotter.exe') -ArgumentList "`"$(Join-Path $Tool 'ch79202_demo.pac')`"" -WorkingDirectory $Tool -PassThru
+$p = Start-PacSlotter
 $con = Wait-Window { [W]::FindWindow($null, $Title) }
 Focus $con 900 420
 Type-Keys $con '500{ENTER}1{ENTER}R{ENTER}'; Shot '08-overwrite-prompt' $con
