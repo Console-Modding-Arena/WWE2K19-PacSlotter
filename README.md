@@ -19,10 +19,6 @@ dotnet test
 dotnet publish src/PacSlotter -c Release -r win-x64 --self-contained -p:PublishSingleFile=true -p:PublishTrimmed=true -o dist
 ```
 
-## CI
-
-Every push and pull request runs the unit tests on Linux and Windows, builds the Windows exe, and runs that exe end to end on a Windows runner (`scripts/smoke-test.ps1`). Pushing a `v*` tag publishes a release only when all of that passes. Running the **CI** workflow by hand (Actions → CI → Run workflow) also retakes the guide screenshots on a Windows runner and commits them to `docs/img`.
-
 ## License
 
 MIT. Not affiliated with 2K, WWE or the CCT author.
