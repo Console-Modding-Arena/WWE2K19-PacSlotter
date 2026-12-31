@@ -1,0 +1,8 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/PacSlotter/PacSlotter.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/PacSlotter.Tests/PacSlotter.Tests.csproj" />
+  </Folder>
+</Solution>

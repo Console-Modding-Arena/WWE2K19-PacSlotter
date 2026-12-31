@@ -1,0 +1,108 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      guide:
+        description: Retake the guide screenshots on a Windows runner and commit them
+        type: boolean
+        default: true
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: 10.0.x
+      - run: dotnet test --logger "console;verbosity=normal"
+
+  build:
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: 10.0.x
+      - name: Publish Windows exe
+        run: >
+          dotnet publish src/PacSlotter -c Release -r win-x64 --self-contained
+          -p:PublishSingleFile=true -p:PublishTrimmed=true -p:DebugType=none -o dist
+      - uses: actions/upload-artifact@v7
+        with:
+          name: PacSlotter-win-x64
+          path: dist/PacSlotter.exe
+
+  smoke:
+    needs: build
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: PacSlotter-win-x64
+          path: dist
+      - name: Run the real exe end to end
+        shell: pwsh
+        run: ./scripts/smoke-test.ps1 -Exe dist/PacSlotter.exe -SamplePac samples/ch79202_demo.pac
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: smoke
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: PacSlotter-win-x64
+          path: dist
+      - name: Create release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp samples/ch79202_demo.pac dist/
+          (cd dist && zip -9 ../PacSlotter-${GITHUB_REF_NAME}-win-x64.zip PacSlotter.exe ch79202_demo.pac)
+          gh release create "$GITHUB_REF_NAME" "PacSlotter-${GITHUB_REF_NAME}-win-x64.zip" --generate-notes \
+            --notes "How to use it: https://github.com/${GITHUB_REPOSITORY}/blob/main/docs/GUIDE.md"
+
+  guide:
+    if: github.event_name == 'workflow_dispatch' && inputs.guide
+    needs: smoke
+    runs-on: windows-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: PacSlotter-win-x64
+          path: dist
+      - name: Take screenshots
+        shell: pwsh
+        run: ./scripts/guide-screenshots.ps1 -Exe dist/PacSlotter.exe -SamplePac samples/ch79202_demo.pac -OutDir docs/img
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: guide-screenshots
+          path: docs/img
+      - name: Commit screenshots
+        shell: bash
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add docs/img
+          git diff --cached --quiet && echo "No changes" && exit 0
+          git commit -m "Update guide screenshots [skip ci]"
+          git push origin HEAD:${GITHUB_REF_NAME}
