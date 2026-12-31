@@ -77,7 +77,7 @@ public partial class MainWindow : Window
             WindowStartupLocation = WindowStartupLocation.CenterOwner,
             Background = Background,
         };
-        var yes = new Button { Content = "Replace", Classes = { "accent" }, IsDefault = true };
+        var yes = new Button { Content = "Replace", Classes = { "accent" } }; // not IsDefault: Enter must not overwrite
         var no = new Button { Content = "Keep old file", Classes = { "ghost" }, IsCancel = true };
         yes.Click += (_, _) => { result = true; dialog.Close(); };
         no.Click += (_, _) => dialog.Close();

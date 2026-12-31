@@ -16,6 +16,10 @@ public static class W {
     [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int cmd);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr FindWindow(string cls, string title);
     [DllImport("dwmapi.dll")] public static extern int DwmGetWindowAttribute(IntPtr h, int attr, out RECT r, int size);
+    [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int w, int ht, uint flags);
+    [DllImport("user32.dll")] public static extern IntPtr WindowFromPoint(POINT p);
+    [DllImport("user32.dll")] public static extern IntPtr GetAncestor(IntPtr h, uint flags);
+    public struct POINT { public int X, Y; }
 }
 '@
 $UIA = [System.Windows.Automation.AutomationElement]
@@ -56,6 +60,9 @@ function Focus([IntPtr] $h, [int] $w, [int] $ht) {
     [W]::ShowWindow($h, 6) | Out-Null   # minimize + restore is the reliable way to bring another process's window to the front
     [W]::ShowWindow($h, 9) | Out-Null
     if ($w) { [W]::MoveWindow($h, 40, 30, $w, $ht, $true) | Out-Null }
+    # topmost-then-not raises the window even when Windows refuses SetForegroundWindow to a background process
+    [W]::SetWindowPos($h, [IntPtr](-1), 0, 0, 0, 0, 0x0003) | Out-Null   # HWND_TOPMOST, SWP_NOMOVE|SWP_NOSIZE
+    [W]::SetWindowPos($h, [IntPtr](-2), 0, 0, 0, 0, 0x0003) | Out-Null   # HWND_NOTOPMOST
     [W]::SetForegroundWindow($h) | Out-Null
     Start-Sleep -Milliseconds 900
 }
@@ -64,6 +71,10 @@ function Shot([string] $name, [IntPtr] $h) {
     Start-Sleep -Milliseconds 900
     $r = New-Object W+RECT
     if ([W]::DwmGetWindowAttribute($h, 9, [ref] $r, 16) -ne 0) { [W]::GetWindowRect($h, [ref] $r) | Out-Null }   # 9 = visible frame, no shadow border
+    # refuse to save a shot of the wrong window: the window's center pixel must belong to it (or its owned dialog)
+    $pt = New-Object W+POINT; $pt.X = [int](($r.L + $r.R) / 2); $pt.Y = [int](($r.T + $r.B) / 2)
+    $top = [W]::GetAncestor([W]::WindowFromPoint($pt), 3)   # GA_ROOTOWNER
+    if ($top -ne $h) { Debug-Shot; throw "Screenshot '$name': the window is not on top" }
     $bmp = New-Object System.Drawing.Bitmap ($r.R - $r.L), ($r.B - $r.T)
     $g = [System.Drawing.Graphics]::FromImage($bmp)
     $g.CopyFromScreen($r.L, $r.T, 0, 0, $bmp.Size)
@@ -91,6 +102,7 @@ function Start-App([string[]] $files) {
     $argv = $files | ForEach-Object { "`"$_`"" }
     $p = if ($argv) { Start-Process $ToolExe -ArgumentList $argv -WorkingDirectory $Tool -PassThru } else { Start-Process $ToolExe -WorkingDirectory $Tool -PassThru }
     $h = Wait-Window $Title
+    if ($script:ex) { [W]::ShowWindow($script:ex, 6) | Out-Null }   # minimize Explorer while the app is shown
     Focus $h 900 600
     return @{ P = $p; H = $h }
 }
