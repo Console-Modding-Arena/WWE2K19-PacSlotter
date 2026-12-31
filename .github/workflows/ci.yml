@@ -12,6 +12,11 @@ on:
         type: boolean
         default: true
 
+# One run at a time per branch/tag, so two quick pushes to main can't pick the same version number.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
   test:
     strategy:
@@ -25,19 +30,41 @@ jobs:
         with:
           dotnet-version: 10.0.x
       - run: dotnet test --logger "console;verbosity=normal"
+      - name: Auto-version script tests
+        if: runner.os == 'Linux'
+        run: bash scripts/test-next-version.sh
 
   build:
     needs: test
     runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.version.outputs.tag }}
     steps:
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0   # all history and tags, for next-version.sh
       - uses: actions/setup-dotnet@v6
         with:
           dotnet-version: 10.0.x
+      - name: Decide the release version
+        id: version
+        run: |
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            tag="$GITHUB_REF_NAME"                       # tag pushed (or run) by hand
+          elif [[ "$GITHUB_EVENT_NAME" == push && "$GITHUB_REF" == refs/heads/main ]]; then
+            tag="$(bash scripts/next-version.sh)"        # auto: empty when nothing shipped changed
+          else
+            tag=""                                       # PRs, branches, manual runs on main: no release
+          fi
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "Release tag: ${tag:-none}"
       - name: Publish Windows exe
+        env:
+          TAG: ${{ steps.version.outputs.tag }}
         run: >
           dotnet publish src/PacSlotter -c Release -r win-x64 --self-contained
           -p:PublishSingleFile=true -p:PublishTrimmed=true -p:IncludeNativeLibrariesForSelfExtract=true -p:DebugType=none -o dist
+          ${TAG:+-p:Version=${TAG#v}}
       - uses: actions/upload-artifact@v7
         with:
           name: PacSlotter-win-x64
@@ -57,8 +84,8 @@ jobs:
         run: ./scripts/smoke-test.ps1 -Exe dist/PacSlotter.exe -SamplePac samples/ch79202_demo.pac
 
   release:
-    if: startsWith(github.ref, 'refs/tags/v')
-    needs: smoke
+    if: needs.build.outputs.tag != ''
+    needs: [build, smoke]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -71,10 +98,12 @@ jobs:
       - name: Create release
         env:
           GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.build.outputs.tag }}
         run: |
           cp samples/ch79202_demo.pac dist/
-          (cd dist && zip -9 ../PacSlotter-${GITHUB_REF_NAME}-win-x64.zip PacSlotter.exe ch79202_demo.pac)
-          gh release create "$GITHUB_REF_NAME" "PacSlotter-${GITHUB_REF_NAME}-win-x64.zip" --generate-notes \
+          (cd dist && zip -9 "../PacSlotter-$TAG-win-x64.zip" PacSlotter.exe ch79202_demo.pac)
+          # creates the tag at this commit for auto releases; fails (never overwrites) if the release already exists
+          gh release create "$TAG" "PacSlotter-$TAG-win-x64.zip" --target "$GITHUB_SHA" --generate-notes \
             --notes "How to use it: https://github.com/${GITHUB_REPOSITORY}/blob/main/docs/GUIDE.md"
 
   guide:
@@ -104,5 +133,5 @@ jobs:
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add docs/img
           git diff --cached --quiet && echo "No changes" && exit 0
-          git commit -m "Update guide screenshots [skip ci]"
+          git commit -m "Update guide screenshots"   # no [skip ci]: it would also block tag runs on this commit; the guide job only runs on manual dispatch, so no loop
           git push origin HEAD:${GITHUB_REF_NAME}
