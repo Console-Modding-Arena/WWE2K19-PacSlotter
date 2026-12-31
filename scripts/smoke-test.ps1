@@ -42,3 +42,5 @@ Check ($LASTEXITCODE -ne 0) 'non-pac rejected'
 Check (@(Get-ChildItem $work).Count -eq $before + 1) 'no output or .tmp left behind'
 
 if ($fails) { throw "$fails smoke check(s) failed" }
+Write-Host "All smoke checks passed."
+exit 0   # the last check leaves $LASTEXITCODE=1 on purpose; do not let the runner read it as failure
