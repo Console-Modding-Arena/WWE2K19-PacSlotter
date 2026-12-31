@@ -67,14 +67,14 @@ function Focus([IntPtr] $h, [int] $w, [int] $ht) {
     Start-Sleep -Milliseconds 900
 }
 
-function Shot([string] $name, [IntPtr] $h) {
+function Shot([string] $name, [IntPtr] $h, [IntPtr] $dialog = [IntPtr]::Zero) {
     Start-Sleep -Milliseconds 900
     $r = New-Object W+RECT
     if ([W]::DwmGetWindowAttribute($h, 9, [ref] $r, 16) -ne 0) { [W]::GetWindowRect($h, [ref] $r) | Out-Null }   # 9 = visible frame, no shadow border
     # refuse to save a shot of the wrong window: the window's center pixel must belong to it (or its owned dialog)
     $pt = New-Object W+POINT; $pt.X = [int](($r.L + $r.R) / 2); $pt.Y = [int](($r.T + $r.B) / 2)
     $top = [W]::GetAncestor([W]::WindowFromPoint($pt), 3)   # GA_ROOTOWNER
-    if ($top -ne $h) { Debug-Shot; throw "Screenshot '$name': the window is not on top" }
+    if ($top -ne $h -and $top -ne $dialog) { Debug-Shot; throw "Screenshot '$name': the window is not on top" }
     $bmp = New-Object System.Drawing.Bitmap ($r.R - $r.L), ($r.B - $r.T)
     $g = [System.Drawing.Graphics]::FromImage($bmp)
     $g.CopyFromScreen($r.L, $r.T, 0, 0, $bmp.Size)
@@ -158,7 +158,7 @@ $root = Ui $app.H
 Type-Into (Wait-For { $s = All-ById $root 'Slot'; if ($s.Count -ge 1) { $s[0] } } 'Slot box') '500'
 Click-Id $root 'Convert'
 $dlg = Wait-Window 'Replace file?'
-Shot '07-overwrite' $app.H
+Shot '07-overwrite' $app.H $dlg   # Avalonia dialogs aren't Win32-owned, so allow the dialog itself
 [W]::SetForegroundWindow($dlg) | Out-Null
 [System.Windows.Forms.SendKeys]::SendWait('{ESC}')   # Keep old file
 Stop-App $app
