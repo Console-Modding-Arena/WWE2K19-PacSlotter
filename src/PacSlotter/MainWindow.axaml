@@ -1,0 +1,116 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:local="clr-namespace:PacSlotter"
+        x:Class="PacSlotter.MainWindow"
+        x:DataType="local:MainViewModel"
+        Title="WWE 2K19 Pac Slotter"
+        Width="900" Height="600" MinWidth="760" MinHeight="460"
+        WindowStartupLocation="CenterScreen"
+        Background="{StaticResource Bg}"
+        DragDrop.AllowDrop="True">
+
+  <Grid RowDefinitions="Auto,Auto,Auto,*,Auto" Margin="24,20,24,18">
+
+    <!-- Header -->
+    <StackPanel Grid.Row="0" Spacing="2">
+      <TextBlock Text="WWE 2K19 Pac Slotter" FontSize="24" FontWeight="Bold" />
+      <TextBlock Classes="muted" FontSize="13"
+                 Text="Put any character mod into any slot. Drop your .pac files below, choose a slot for each, and convert." />
+    </StackPanel>
+
+    <!-- Drop zone -->
+    <Border Grid.Row="1" Margin="0,16,0,0" CornerRadius="12" Background="{StaticResource Card}">
+      <Panel>
+        <Rectangle Name="DropOutline" Stroke="{StaticResource CardBorder}" StrokeThickness="2"
+                   StrokeDashArray="6,4" RadiusX="12" RadiusY="12" />
+        <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" VerticalAlignment="Center"
+                    Spacing="16" Margin="20,22">
+          <Border Width="44" Height="44" CornerRadius="22" Background="{StaticResource Accent}" VerticalAlignment="Center">
+            <TextBlock Text="↓" FontSize="24" FontWeight="Bold" Foreground="White" HorizontalAlignment="Center" VerticalAlignment="Center" />
+          </Border>
+          <StackPanel VerticalAlignment="Center">
+            <TextBlock Text="Drop .pac files here" FontSize="16" FontWeight="SemiBold" />
+            <TextBlock Classes="muted" Text="You can drop several at once; each gets its own slot." />
+          </StackPanel>
+          <Button Classes="ghost" Content="Browse…" Click="Browse_Click" VerticalAlignment="Center"
+                  AutomationProperties.AutomationId="Browse" IsEnabled="{Binding !IsBusy}" />
+        </StackPanel>
+      </Panel>
+    </Border>
+
+    <!-- Skipped files notice -->
+    <Border Grid.Row="2" Margin="0,10,0,0" Padding="12,8" CornerRadius="8" Background="#2A2416"
+            IsVisible="{Binding Notice, Converter={x:Static ObjectConverters.IsNotNull}}">
+      <TextBlock Text="{Binding Notice}" Foreground="{StaticResource Warn}" TextWrapping="Wrap" FontSize="12" />
+    </Border>
+
+    <!-- Queue -->
+    <Panel Grid.Row="3" Margin="0,14,0,0">
+      <TextBlock Classes="muted" FontSize="13" HorizontalAlignment="Center" VerticalAlignment="Center"
+                 Text="No files yet." IsVisible="{Binding !HasItems}" />
+      <ScrollViewer IsVisible="{Binding HasItems}">
+        <ItemsControl ItemsSource="{Binding Items}" IsEnabled="{Binding !IsBusy}">
+          <ItemsControl.ItemsPanel>
+            <ItemsPanelTemplate><StackPanel Spacing="8" /></ItemsPanelTemplate>
+          </ItemsControl.ItemsPanel>
+          <ItemsControl.ItemTemplate>
+            <DataTemplate x:DataType="local:QueueItem">
+              <Border Background="{StaticResource Card}" BorderBrush="{StaticResource CardBorder}"
+                      BorderThickness="1" CornerRadius="10" Padding="14,10">
+                <Grid ColumnDefinitions="*,Auto,Auto,Auto,190,Auto" RowDefinitions="Auto,Auto">
+                  <StackPanel Grid.Column="0" Grid.RowSpan="2" VerticalAlignment="Center" Margin="0,0,12,0">
+                    <TextBlock Text="{Binding FileName}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"
+                               ToolTip.Tip="{Binding Path}" />
+                    <TextBlock Classes="muted" Text="{Binding CurrentLabel}" />
+                  </StackPanel>
+
+                  <StackPanel Grid.Column="1" Grid.RowSpan="2" Margin="0,0,10,0" VerticalAlignment="Center">
+                    <TextBlock Classes="muted" Text="Slot" Margin="2,0,0,2" />
+                    <TextBox Name="SlotBox" Text="{Binding SlotText}" Width="78" MaxLength="3" PlaceholderText="100-999"
+                             AutomationProperties.AutomationId="Slot" />
+                  </StackPanel>
+
+                  <StackPanel Grid.Column="2" Grid.RowSpan="2" Margin="0,0,10,0" VerticalAlignment="Center">
+                    <TextBlock Classes="muted" Text="Attire" Margin="2,0,0,2" />
+                    <ComboBox ItemsSource="{x:Static local:QueueItem.Attires}" SelectedItem="{Binding Attire}" Width="74"
+                              AutomationProperties.AutomationId="Attire" />
+                  </StackPanel>
+
+                  <StackPanel Grid.Column="3" Grid.RowSpan="2" Margin="0,0,14,0" VerticalAlignment="Center">
+                    <TextBlock Classes="muted" Text="Type" Margin="2,0,0,2" />
+                    <ToggleSwitch IsChecked="{Binding IsEntrance}" OffContent="Ring" OnContent="Entrance"
+                                  AutomationProperties.AutomationId="Kind" />
+                  </StackPanel>
+
+                  <StackPanel Grid.Column="4" Grid.RowSpan="2" VerticalAlignment="Center">
+                    <TextBlock Text="{Binding OutputName}" FontWeight="Bold" FontSize="15" />
+                    <TextBlock Classes="status" Classes.done="{Binding IsDone}" Classes.bad="{Binding IsBad}"
+                               Text="{Binding StatusText}" />
+                  </StackPanel>
+
+                  <Button Grid.Column="5" Grid.RowSpan="2" Content="✕" Classes="ghost" Padding="10,6"
+                          VerticalAlignment="Center" Command="{Binding RemoveSelfCommand}"
+                          ToolTip.Tip="Remove from the list" AutomationProperties.Name="Remove" />
+                </Grid>
+              </Border>
+            </DataTemplate>
+          </ItemsControl.ItemTemplate>
+        </ItemsControl>
+      </ScrollViewer>
+    </Panel>
+
+    <!-- Footer -->
+    <Grid Grid.Row="4" ColumnDefinitions="*,Auto,Auto,Auto" Margin="0,16,0,0">
+      <StackPanel Grid.Column="0" VerticalAlignment="Center">
+        <TextBlock Classes="muted" Text="Converted files are saved in" />
+        <TextBlock Text="{Binding OutputFolder}" FontSize="12" TextTrimming="CharacterEllipsis" />
+      </StackPanel>
+      <Button Grid.Column="1" Classes="ghost" Content="Open folder" Margin="8,0,0,0" Click="OpenFolder_Click"
+              AutomationProperties.AutomationId="OpenFolder" />
+      <Button Grid.Column="2" Classes="ghost" Content="Clear list" Margin="8,0,0,0" Click="Clear_Click"
+              IsEnabled="{Binding !IsBusy}" AutomationProperties.AutomationId="Clear" />
+      <Button Grid.Column="3" Classes="accent" Content="Convert" Margin="8,0,0,0" Click="Convert_Click"
+              IsEnabled="{Binding CanConvert}" AutomationProperties.AutomationId="Convert" />
+    </Grid>
+  </Grid>
+</Window>

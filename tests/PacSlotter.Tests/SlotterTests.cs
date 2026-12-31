@@ -226,3 +226,76 @@ public class SlotterTests
     public void WriteSlotted_missing_input_throws() =>
         Assert.Throws<FileNotFoundException>(() => Slotter.WriteSlotted(Path.Combine(TempDir(), "nope.pac"), TempDir(), "50012", _ => true));
 }
+
+public class InspectTests
+{
+    static readonly string Demo = Path.Combine(AppContext.BaseDirectory, "ch79202_demo.pac");
+
+    static string Write(byte[] data)
+    {
+        var p = Path.Combine(Path.GetTempPath(), "inspect " + Guid.NewGuid().ToString("N") + ".pac");
+        File.WriteAllBytes(p, data);
+        return p;
+    }
+
+    [Fact]
+    public void Epk8_reports_format_and_current_id()
+    {
+        var info = Slotter.Inspect(Demo);
+        Assert.Equal("EPK8", info.Format);
+        Assert.Equal("79202", info.CurrentId);
+    }
+
+    [Fact]
+    public void Epk8_with_non_digit_id_tail_is_valid_but_has_no_readable_id()
+    {
+        var d = File.ReadAllBytes(Demo);
+        d[0x812] = (byte)'x'; // first byte still 0x3X, so CCT (and Convert) accept it
+        var info = Slotter.Inspect(Write(d));
+        Assert.Null(info.CurrentId);
+    }
+
+    [Fact]
+    public void Hspc_is_valid_without_an_id()
+    {
+        var d = new byte[6144 + 256];
+        "HSPC"u8.CopyTo(d);
+        d[4103] = 1;
+        var info = Slotter.Inspect(Write(d));
+        Assert.Equal("HSPC", info.Format);
+        Assert.Null(info.CurrentId);
+    }
+
+    [Fact]
+    public void Inspect_rejects_what_Convert_rejects()
+    {
+        var noId = File.ReadAllBytes(Demo); noId[0x80F] = 0;
+        var badMagic = File.ReadAllBytes(Demo); "ZIP!"u8.CopyTo(badMagic);
+        var shortHspc = new byte[5000]; "HSPC"u8.CopyTo(shortHspc); shortHspc[4103] = 9;
+        foreach (var bad in new[] { noId, badMagic, shortHspc, new byte[2] })
+            Assert.Throws<InvalidDataException>(() => Slotter.Inspect(Write(bad)));
+    }
+
+    [Fact]
+    public void Inspect_missing_file_throws() =>
+        Assert.Throws<FileNotFoundException>(() => Slotter.Inspect(Path.Combine(Path.GetTempPath(), Guid.NewGuid() + ".pac")));
+
+    [Theory]
+    [InlineData("79202", 792, 1, Kind.Ring)]
+    [InlineData("50094", 500, 10, Kind.Entrance)]
+    public void ParseId_is_the_inverse_of_MakeId(string id, int slot, int attire, Kind kind)
+    {
+        Assert.Equal((slot, attire, kind), Slotter.ParseId(id));
+        Assert.Equal(id, Slotter.MakeId(slot, attire, kind));
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("7920")]
+    [InlineData("79203")]   // kind digit must be 2 or 4
+    [InlineData("09902")]   // slot < 100
+    [InlineData("7x202")]
+    public void ParseId_returns_null_for_ids_it_cannot_map(string? id) =>
+        Assert.Null(Slotter.ParseId(id));
+}

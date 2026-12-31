@@ -37,7 +37,7 @@ jobs:
       - name: Publish Windows exe
         run: >
           dotnet publish src/PacSlotter -c Release -r win-x64 --self-contained
-          -p:PublishSingleFile=true -p:PublishTrimmed=true -p:DebugType=none -o dist
+          -p:PublishSingleFile=true -p:PublishTrimmed=true -p:IncludeNativeLibrariesForSelfExtract=true -p:DebugType=none -o dist
       - uses: actions/upload-artifact@v7
         with:
           name: PacSlotter-win-x64

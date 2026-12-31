@@ -16,9 +16,17 @@ function Check([bool] $ok, [string] $what) {
     if ($ok) { Write-Host "PASS $what" } else { Write-Host "FAIL $what"; $script:fails++ }
 }
 
+# PacSlotter is a GUI exe; scripted runs must be waited on explicitly to get the exit code.
+function Run([string[]] $argv) {
+    $quoted = $argv | ForEach-Object { '"' + $_ + '"' }
+    $o = Join-Path $env:RUNNER_TEMP 'out.txt'; $e = Join-Path $env:RUNNER_TEMP 'err.txt'
+    $p = Start-Process $tool -ArgumentList $quoted -Wait -PassThru -NoNewWindow -RedirectStandardOutput $o -RedirectStandardError $e
+    Get-Content $o, $e | Out-Host
+    return $p.ExitCode
+}
+
 # 1. Happy path: only the 5 ID bytes change, output lands next to the exe.
-& $tool $src 500 1 ring | Out-Host
-Check ($LASTEXITCODE -eq 0) 'exit code 0'
+Check ((Run $src, 500, 1, ring) -eq 0) 'exit code 0'
 $out = Join-Path $work 'ch50002.pac'
 Check (Test-Path $out) 'ch50002.pac written next to the exe'
 $a = [IO.File]::ReadAllBytes($src); $b = [IO.File]::ReadAllBytes($out)
@@ -29,18 +37,26 @@ Check (@($diff | Where-Object { $_ -lt 0x80F -or $_ -gt 0x813 }).Count -eq 0) 'n
 Check ((Get-FileHash $src).Hash -eq $srcHash) 'original pac untouched'
 
 # 2. Entrance attire 10 -> ch50094
-& $tool $src 500 10 entrance | Out-Host
-Check ($LASTEXITCODE -eq 0 -and (Test-Path (Join-Path $work 'ch50094.pac'))) 'entrance attire 10 -> ch50094.pac'
+Check ((Run $src, 500, 10, entrance) -eq 0 -and (Test-Path (Join-Path $work 'ch50094.pac'))) 'entrance attire 10 -> ch50094.pac'
 
-# 3. Bad input exits non-zero and writes nothing.
+# 3. Scripted runs never overwrite: exit 2, file untouched.
+$hash = (Get-FileHash $out).Hash
+Check ((Run $src, 500, 1, ring) -eq 2) 'existing output -> exit 2 (skipped)'
+Check ((Get-FileHash $out).Hash -eq $hash) 'existing output untouched'
+
+# 4. Bad input exits 1 and writes nothing.
 $before = @(Get-ChildItem $work).Count
-& $tool $src 99 1 ring | Out-Host
-Check ($LASTEXITCODE -ne 0) 'slot 99 rejected'
+Check ((Run $src, 99, 1, ring) -eq 1) 'slot 99 rejected'
 $notPac = Join-Path $work 'readme.txt'; Set-Content $notPac 'not a pac'
-& $tool $notPac 500 1 ring | Out-Host
-Check ($LASTEXITCODE -ne 0) 'non-pac rejected'
+Check ((Run $notPac, 500, 1, ring) -eq 1) 'non-pac rejected'
 Check (@(Get-ChildItem $work).Count -eq $before + 1) 'no output or .tmp left behind'
+
+# 5. The window starts (with a file "dropped" on the exe) and stays up: catches trimming/XAML breakage.
+$gui = Start-Process $tool -ArgumentList "`"$src`"" -PassThru
+Start-Sleep -Seconds 8
+Check (-not $gui.HasExited) 'window starts and stays open'
+if (-not $gui.HasExited) { $gui.Kill() } else { Write-Host "exit code $($gui.ExitCode)" }
 
 if ($fails) { throw "$fails smoke check(s) failed" }
 Write-Host "All smoke checks passed."
-exit 0   # the last check leaves $LASTEXITCODE=1 on purpose; do not let the runner read it as failure
+exit 0

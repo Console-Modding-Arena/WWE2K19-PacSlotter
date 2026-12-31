@@ -5,7 +5,7 @@ param(
     [Parameter(Mandatory)] [string] $OutDir
 )
 $ErrorActionPreference = 'Stop'
-Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+Add-Type -AssemblyName System.Windows.Forms, System.Drawing, UIAutomationClient, UIAutomationTypes
 Add-Type @'
 using System; using System.Runtime.InteropServices;
 public static class W {
@@ -18,35 +18,50 @@ public static class W {
     [DllImport("dwmapi.dll")] public static extern int DwmGetWindowAttribute(IntPtr h, int attr, out RECT r, int size);
 }
 '@
+$UIA = [System.Windows.Automation.AutomationElement]
+$Scope = [System.Windows.Automation.TreeScope]
 
 $OutDir = New-Item -ItemType Directory -Force $OutDir | Select-Object -ExpandProperty FullName
 $Tool = Join-Path $env:USERPROFILE 'Desktop\PacSlotter'
 New-Item -ItemType Directory -Force $Tool | Out-Null
-Copy-Item $Exe (Join-Path $Tool 'PacSlotter.exe') -Force
-Copy-Item $SamplePac (Join-Path $Tool 'ch79202_demo.pac') -Force
+$ToolExe = Join-Path $Tool 'PacSlotter.exe'
+Copy-Item $Exe $ToolExe -Force
+$Mod1 = Join-Path $Tool 'ch79202_demo.pac'
+Copy-Item $SamplePac $Mod1 -Force
+# A second demo mod with a different current ID (slot 733, attire 3, entrance), made with PacSlotter itself.
+Start-Process $ToolExe -ArgumentList "`"$Mod1`" 733 3 entrance" -Wait -WorkingDirectory $Tool
+$Mod2 = Join-Path $Tool 'ch73324_demo2.pac'
+Move-Item (Join-Path $Tool 'ch73324.pac') $Mod2 -Force
 $Title = 'WWE 2K19 Pac Slotter'
 
-function Wait-Window([scriptblock] $find) {
-    for ($i = 0; $i -lt 60; $i++) { $h = & $find; if ($h -and $h -ne [IntPtr]::Zero) { return $h }; Start-Sleep -Milliseconds 500 }
-    $s = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds   # full-screen debug shot; only uploaded as an artifact, never committed (run fails)
+function Debug-Shot {
+    $s = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds   # artifact only; the run fails so nothing is committed
     $bmp = New-Object System.Drawing.Bitmap $s.Width, $s.Height
     [System.Drawing.Graphics]::FromImage($bmp).CopyFromScreen(0, 0, 0, 0, $bmp.Size)
     $bmp.Save((Join-Path $OutDir 'debug-fullscreen.png'), [System.Drawing.Imaging.ImageFormat]::Png)
-    throw 'Window did not appear'
+}
+
+function Wait-For([scriptblock] $find, [string] $what) {
+    for ($i = 0; $i -lt 60; $i++) { $r = & $find; if ($r) { return $r }; Start-Sleep -Milliseconds 500 }
+    Debug-Shot
+    throw "$what did not appear"
+}
+
+function Wait-Window([string] $title) {
+    Wait-For { $h = [W]::FindWindow([NullString]::Value, $title); if ($h -ne [IntPtr]::Zero) { $h } } "Window '$title'"
 }
 
 function Focus([IntPtr] $h, [int] $w, [int] $ht) {
-    [W]::ShowWindow($h, 9) | Out-Null   # SW_RESTORE
-    [W]::MoveWindow($h, 40, 40, $w, $ht, $true) | Out-Null
     [System.Windows.Forms.Cursor]::Position = New-Object System.Drawing.Point 2000, 2000   # keep the mouse (and tooltips) out of shots
     [W]::ShowWindow($h, 6) | Out-Null   # minimize + restore is the reliable way to bring another process's window to the front
     [W]::ShowWindow($h, 9) | Out-Null
+    if ($w) { [W]::MoveWindow($h, 40, 30, $w, $ht, $true) | Out-Null }
     [W]::SetForegroundWindow($h) | Out-Null
-    Start-Sleep -Milliseconds 800
+    Start-Sleep -Milliseconds 900
 }
 
 function Shot([string] $name, [IntPtr] $h) {
-    Start-Sleep -Milliseconds 800
+    Start-Sleep -Milliseconds 900
     $r = New-Object W+RECT
     if ([W]::DwmGetWindowAttribute($h, 9, [ref] $r, 16) -ne 0) { [W]::GetWindowRect($h, [ref] $r) | Out-Null }   # 9 = visible frame, no shadow border
     $bmp = New-Object System.Drawing.Bitmap ($r.R - $r.L), ($r.B - $r.T)
@@ -57,56 +72,89 @@ function Shot([string] $name, [IntPtr] $h) {
     Write-Host "saved $name.png"
 }
 
-function Type-Keys([IntPtr] $h, [string] $keys) {
-    [W]::SetForegroundWindow($h) | Out-Null
-    [System.Windows.Forms.SendKeys]::SendWait($keys)
+# UI Automation lookups by the AutomationIds set in MainWindow.axaml
+function Ui([IntPtr] $h) { $UIA::FromHandle($h) }
+function All-ById($root, [string] $id) {
+    $cond = New-Object System.Windows.Automation.PropertyCondition ($UIA::AutomationIdProperty), $id
+    @($root.FindAll($Scope::Descendants, $cond))
+}
+function Type-Into($element, [string] $text) {
+    $element.SetFocus()
+    Start-Sleep -Milliseconds 300
+    [System.Windows.Forms.SendKeys]::SendWait($text)
+}
+function Click-Id($root, [string] $id) {
+    (All-ById $root $id)[0].GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
 }
 
-# conhost.exe forces the classic console window (the runner image defaults to Windows Terminal)
-function Start-PacSlotter {
-    Start-Process conhost.exe -ArgumentList "`"$(Join-Path $Tool 'PacSlotter.exe')`" `"$(Join-Path $Tool 'ch79202_demo.pac')`"" -WorkingDirectory $Tool -PassThru
+function Start-App([string[]] $files) {
+    $argv = $files | ForEach-Object { "`"$_`"" }
+    $p = if ($argv) { Start-Process $ToolExe -ArgumentList $argv -WorkingDirectory $Tool -PassThru } else { Start-Process $ToolExe -WorkingDirectory $Tool -PassThru }
+    $h = Wait-Window $Title
+    Focus $h 900 600
+    return @{ P = $p; H = $h }
 }
+function Stop-App($app) { if (-not $app.P.HasExited) { $app.P.CloseMainWindow() | Out-Null; if (-not $app.P.WaitForExit(5000)) { $app.P.Kill() } } }
 
 function Explorer-Window {
     Start-Process explorer.exe $Tool
-    Wait-Window {
+    Wait-For {
         (New-Object -ComObject Shell.Application).Windows() |
             Where-Object { $_.Document.Folder.Self.Path -eq $Tool } |
             Select-Object -First 1 | ForEach-Object { [IntPtr] $_.HWND }
-    }
+    } 'Explorer window'
+}
+function Refresh-Explorer {
+    (New-Object -ComObject Shell.Application).Windows() | Where-Object { $_.Document.Folder.Self.Path -eq $Tool } | ForEach-Object { $_.Refresh() }
 }
 
-# 1. The tool folder, before converting
+# 1. The tool folder with two mods
 $ex = Explorer-Window
-Focus $ex 820 420
+Focus $ex 820 400
 Shot '01-folder' $ex
 
-# 2. "Drop" the pac on the exe (Explorer starts it with the pac path as its argument, same as this)
-$p = Start-PacSlotter
-$con = Wait-Window { [W]::FindWindow([NullString]::Value, $Title) }
-Focus $con 900 420
-Shot '02-slot-prompt' $con
+# 2. Empty window: drop zone
+$app = Start-App @()
+Shot '02-window' $app.H
+Stop-App $app
 
-Type-Keys $con '500'; Shot '03-slot-typed' $con
-Type-Keys $con '{ENTER}1'; Shot '04-attire-typed' $con
-Type-Keys $con '{ENTER}R'; Shot '05-kind-typed' $con
-Type-Keys $con '{ENTER}'; Shot '06-done' $con
-Type-Keys $con '{ENTER}'
-$p.WaitForExit(10000) | Out-Null
+# 3. Two mods dropped (Explorer passes dropped files to the exe exactly like this)
+$app = Start-App @($Mod1, $Mod2)
+$root = Ui $app.H
+$slots = Wait-For { $s = All-ById $root 'Slot'; if ($s.Count -ge 2) { , $s } } 'Slot boxes'
+Shot '03-queued' $app.H
 
-$out = Join-Path $Tool 'ch50002.pac'
-if (-not (Test-Path $out)) { throw "Expected output $out was not created" }
+# 4. Slots typed
+Type-Into $slots[0] '500'
+Type-Into $slots[1] '610'
+Shot '04-slots' $app.H
 
-# 3. The converted file next to the exe
-(New-Object -ComObject Shell.Application).Windows() | Where-Object { $_.Document.Folder.Self.Path -eq $Tool } | ForEach-Object { $_.Refresh() }
-Focus $ex 820 420
-Shot '07-output' $ex
+# 5. Convert
+Click-Id $root 'Convert'
+Wait-For { if ((Test-Path (Join-Path $Tool 'ch50002.pac')) -and (Test-Path (Join-Path $Tool 'ch61024.pac'))) { $true } } 'Converted files' | Out-Null
+Shot '05-done' $app.H
+Stop-App $app
 
-# 4. Running it again for the same slot asks before overwriting
-$p = Start-PacSlotter
-$con = Wait-Window { [W]::FindWindow([NullString]::Value, $Title) }
-Focus $con 900 420
-Type-Keys $con '500{ENTER}1{ENTER}R{ENTER}'; Shot '08-overwrite-prompt' $con
-Type-Keys $con 'N{ENTER}{ENTER}'
-$p.WaitForExit(10000) | Out-Null
-if (-not $p.HasExited) { $p.Kill(); throw 'PacSlotter did not exit' }
+# 6. The converted files next to the exe
+Refresh-Explorer
+Focus $ex 820 400
+Shot '06-output' $ex
+
+# 7. Same slot again: asks before replacing
+$app = Start-App @($Mod1)
+$root = Ui $app.H
+Type-Into (Wait-For { $s = All-ById $root 'Slot'; if ($s.Count -ge 1) { $s[0] } } 'Slot box') '500'
+Click-Id $root 'Convert'
+$dlg = Wait-Window 'Replace file?'
+Shot '07-overwrite' $app.H
+[W]::SetForegroundWindow($dlg) | Out-Null
+[System.Windows.Forms.SendKeys]::SendWait('{ESC}')   # Keep old file
+Stop-App $app
+
+# 8. A file that isn't a character pac is skipped with a note
+$notPac = Join-Path $Tool 'readme.txt'
+Set-Content $notPac 'not a pac'
+$app = Start-App @($notPac, $Mod1)
+Shot '08-skipped' $app.H
+Stop-App $app
+Remove-Item $notPac

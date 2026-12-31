@@ -2,7 +2,7 @@
 
 [![CI](https://github.com/Console-Modding-Arena/WWE2K19-PacSlotter/actions/workflows/ci.yml/badge.svg)](https://github.com/Console-Modding-Arena/WWE2K19-PacSlotter/actions/workflows/ci.yml)
 
-Put any WWE 2K19 character mod `.pac` into any slot. Drop the pac on `PacSlotter.exe`, type the slot, attire and ring/entrance, and you get `ch<id>.pac` next to the exe. It's the same conversion as the character import in Custom Character Tools (CCT) 2019, as a small standalone tool.
+Put any WWE 2K19 character mod `.pac` into any slot. Open `PacSlotter.exe`, drop in one or more pacs, pick a slot, attire and ring/entrance for each, and click **Convert**. You get `ch<id>.pac` files next to the exe. It's the same conversion as the character import in Custom Character Tools (CCT) 2019, as a small standalone app.
 
 **[Download](https://github.com/Console-Modding-Arena/WWE2K19-PacSlotter/releases/latest)** · **[Step-by-step guide with screenshots](docs/GUIDE.md)**
 
@@ -16,7 +16,7 @@ Needs the [.NET 10 SDK](https://dotnet.microsoft.com/download).
 
 ```
 dotnet test
-dotnet publish src/PacSlotter -c Release -r win-x64 --self-contained -p:PublishSingleFile=true -p:PublishTrimmed=true -o dist
+dotnet publish src/PacSlotter -c Release -r win-x64 --self-contained -p:PublishSingleFile=true -p:PublishTrimmed=true -p:IncludeNativeLibrariesForSelfExtract=true -o dist
 ```
 
 ## License

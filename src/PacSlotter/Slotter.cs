@@ -4,6 +4,8 @@ namespace PacSlotter;
 
 public enum Kind { Ring = 2, Entrance = 4 }
 
+public sealed record PacInfo(string Format, string? CurrentId);
+
 /// <summary>Re-slots a WWE 2K19 character pac (chXXXXX.pac) the same way CCT 2019 does.</summary>
 public static class Slotter
 {
@@ -22,35 +24,50 @@ public static class Slotter
         return $"{slot}{attire - 1}{(int)kind}";
     }
 
+    /// <summary>Inverse of <see cref="MakeId"/>; null when the ID doesn't map to slot/attire/kind.</summary>
+    public static (int Slot, int Attire, Kind Kind)? ParseId(string? id)
+    {
+        if (id is not { Length: 5 } || !id.All(char.IsAsciiDigit)) return null;
+        var slot = int.Parse(id[..3]);
+        var kind = (Kind)(id[4] - '0');
+        if (slot < 100 || !Enum.IsDefined(kind)) return null;
+        return (slot, id[3] - '0' + 1, kind);
+    }
+
+    /// <summary>Checks a pac the same way <see cref="Convert"/> will and reads its current ID (null for HSPC or an unreadable ID).</summary>
+    public static PacInfo Inspect(string path)
+    {
+        if (!File.Exists(path)) throw new FileNotFoundException("Pac file not found.", path);
+        using var s = File.OpenRead(path);
+        if (ReadHeader(s).Format == "HSPC") return new PacInfo("HSPC", null); // its ID comes from the built-in template
+        RequireId(s);
+        var id = ReadAt(s, IdOffset, 5, "");
+        return new PacInfo("EPK8", id.All(b => char.IsAsciiDigit((char)b)) ? System.Text.Encoding.ASCII.GetString(id) : null);
+    }
+
     /// <summary>Writes the re-slotted pac to <paramref name="output"/> (seekable, read/write).</summary>
     public static void Convert(Stream input, Stream output, string id)
     {
         if (id.Length != 5 || !id.All(char.IsAsciiDigit)) throw new ArgumentException("ID must be 5 digits.", nameof(id));
 
-        var magic = ReadAt(input, 0, 4, "Not a pac file: it is smaller than 4 bytes.");
-        switch (System.Text.Encoding.ASCII.GetString(magic))
+        var header = ReadHeader(input);
+        if (header.Format == "EPK8")
         {
-            case "EPK8":
-                input.Position = 0;
-                input.CopyTo(output);
-                break;
-            case "HSPC":
-                var size = ReadAt(input, HspcSizeOffset, 4, "HSPC pac is truncated (no size field).");
-                var dataLen = (long)BinaryPrimitives.ReadUInt32BigEndian(size) * 256;
-                if (input.Length < HspcDataOffset + dataLen) throw new InvalidDataException("HSPC pac is truncated (data shorter than its size field).");
-                output.Write(Template());
-                input.Position = HspcDataOffset;
-                CopyExactly(input, output, dataLen);
-                WriteAt(output, 8, size);
-                WriteAt(output, 2072, size);
-                break;
-            default:
-                throw new InvalidDataException("Not a WWE 2K19 character pac (expected EPK8 or HSPC header).");
+            input.Position = 0;
+            input.CopyTo(output);
+        }
+        else
+        {
+            output.Write(Template());
+            input.Position = HspcDataOffset;
+            CopyExactly(input, output, header.HspcDataLength);
+            WriteAt(output, 8, header.HspcSize!);
+            WriteAt(output, 2072, header.HspcSize!);
         }
 
         var digits = System.Text.Encoding.ASCII.GetBytes(id);
         var pos = (long)IdOffset;
-        if (!IsIdAt(output, pos)) throw new InvalidDataException($"No character ID found at 0x{IdOffset:X}; this does not look like a character (ch) pac.");
+        RequireId(output);
         while (IsIdAt(output, pos))
         {
             WriteAt(output, pos, digits);
@@ -97,6 +114,30 @@ public static class Slotter
         "00000000"u8.CopyTo(t.AsSpan(0x80C));
         t[0x818] = 0xD9; t[0x819] = 0x11; t[0x81A] = 0x02;
         return t;
+    }
+
+    readonly record struct Header(string Format, byte[]? HspcSize, long HspcDataLength);
+
+    static Header ReadHeader(Stream input)
+    {
+        var magic = ReadAt(input, 0, 4, "Not a pac file: it is smaller than 4 bytes.");
+        switch (System.Text.Encoding.ASCII.GetString(magic))
+        {
+            case "EPK8":
+                return new Header("EPK8", null, 0);
+            case "HSPC":
+                var size = ReadAt(input, HspcSizeOffset, 4, "HSPC pac is truncated (no size field).");
+                var dataLen = (long)BinaryPrimitives.ReadUInt32BigEndian(size) * 256;
+                if (input.Length < HspcDataOffset + dataLen) throw new InvalidDataException("HSPC pac is truncated (data shorter than its size field).");
+                return new Header("HSPC", size, dataLen);
+            default:
+                throw new InvalidDataException("Not a WWE 2K19 character pac (expected EPK8 or HSPC header).");
+        }
+    }
+
+    static void RequireId(Stream s)
+    {
+        if (!IsIdAt(s, IdOffset)) throw new InvalidDataException($"No character ID found at 0x{IdOffset:X}; this does not look like a character (ch) pac.");
     }
 
     // CCT treats any byte 0x30-0x3F as "an ID starts here".
